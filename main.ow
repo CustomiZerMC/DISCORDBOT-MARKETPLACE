@@ -1,8 +1,8 @@
 # CustomiZer Marketplace Discord bot, native OW (LLVM) on OWCord.
-# Posts "<creator> posted a new resource <name> for FREE/<price>! Go check it out at <link>"
-# the moment a pack is published, using the marketplace bot websocket.
+# Stays online on the Discord Gateway and posts "<creator> posted a new resource <name> for
+# FREE/<price>! Go check it out at <link>" the moment a pack is published on the marketplace.
+# One loop serves both sockets; neither blocks the other.
 import "src/MarketSocket.ow"
-import "src/DiscordLogin.ow"
 
 fn setting(name string, fallback string) -> string:
   set value: system_text(ow_sys_env(name))
@@ -15,6 +15,12 @@ fn required(name string) -> string:
   if: value == ""
     print: "Missing environment variable " + name
   return: value
+
+fn later(backoff int) -> int:
+  set next: backoff * 2
+  if: next > 60000
+    return: 60000
+  return: next
 
 main:
   set token: required("DISCORD_BOT_TOKEN")
@@ -37,31 +43,151 @@ main:
   if: db == native_null()
     print: "Cannot open the database " + data
     return: 1
-  if: discord_identify(token) == 0
-    return: 1
-  print: "Logged in to Discord"
-  # First start: record the packs that already exist instead of announcing all of them,
-  # unless ANNOUNCE_EXISTING=true.
-  if: store_initialized(db) == 0
-    set existing: 0
-    if: setting("ANNOUNCE_EXISTING", "false") == "true"
-      set existing: 1
-    set synced: 0-1
-    while: synced < 0
-      set synced: catalog_sync(db, api, token, channel, page, existing)
-      if: synced < 0
-        print: "Marketplace catalog unavailable, retrying in 30 s"
-        call: ow_sys_sleep_ms(30000)
-    call: store_set_initialized(db)
-    print: "First start: existing packs recorded"
-  set backoff: 2000
+
+  # Discord Gateway session: state = [last sequence, waiting for a heartbeat ACK].
+  set gw: native_null()
+  set gw_state: native_gateway_state()
+  set gw_interval: 0
+  set gw_last: ow_sys_monotonic_ms()
+  set gw_retry: ow_sys_monotonic_ms()
+  set gw_backoff: 1000
+  set gw_session: ""
+  set gw_resume: ""
+  set gw_ready: 0
+  set initialized: store_initialized(db)
+
+  # Marketplace bot socket.
+  set market: native_null()
+  set market_retry: ow_sys_monotonic_ms()
+  set market_backoff: 2000
+  set market_ping: ow_sys_monotonic_ms()
+  set market_seen: ow_sys_monotonic_ms()
+
   while: 1 == 1
-    if: market_session(db, url, key, api, token, channel, page) == 1
-      set backoff: 2000
+    set now: ow_sys_monotonic_ms()
+
+    # ── Discord: connect, resume, heartbeat ──
+    if: gw == native_null()
+      if: now >= gw_retry
+        set gw: gateway_open(gw_resume)
+        if: gw != native_null()
+          set gw_interval: gateway_start(gw, token, gw_session, gw_state[0])
+          if: gw_interval == 0
+            call: native_gateway_close(gw)
+            set gw: native_null()
+          else:
+            set gw_last: ow_sys_monotonic_ms()
+            set gw_state[1]: 0
+        if: gw == native_null()
+          # A stale resume URL or session must not block a fresh login.
+          set gw_resume: ""
+          print: "Discord Gateway unavailable, retrying in " + announce_number(gw_backoff / 1000) + " s"
+          set gw_retry: now + gw_backoff
+          set gw_backoff: later(gw_backoff)
     else:
-      print: "Marketplace socket refused or unreachable"
-      set backoff: backoff * 2
-      if: backoff > 60000
-        set backoff: 60000
-    call: ow_sys_sleep_ms(backoff)
+      set alive: 1
+      if: now - gw_last >= gw_interval
+        if: gw_state[1] == 1
+          print: "Discord stopped acknowledging heartbeats, reconnecting"
+          set alive: 0
+        else:
+          if: native_gateway_send_heartbeat(gw, gw_state) != 0
+            set alive: 0
+          set gw_last: now
+      set handled: 0
+      while: handled < 50
+        if: alive == 0
+          set handled: 99
+        else:
+          set text: ws_next(gw, 0)
+          if: text == "#DEAD"
+            set alive: 0
+          if: text == ""
+            set handled: 99
+          if: alive == 1
+            if: text != ""
+              set doc: ow_sys_json_parse(text)
+              if: doc != native_null()
+                set code: native_gateway_event(gw_state, doc)
+                if: code == 1
+                  set kind: system_json_string(doc, "t")
+                  if: kind == "READY"
+                    set d: ow_sys_json_get(doc, "d")
+                    set gw_session: system_json_string(d, "session_id")
+                    set gw_resume: system_json_string(d, "resume_gateway_url")
+                    set gw_backoff: 1000
+                    if: gw_ready == 0
+                      print: "Online on Discord"
+                    else:
+                      print: "Discord session restarted"
+                    set gw_ready: 1
+                  if: kind == "RESUMED"
+                    set gw_backoff: 1000
+                    print: "Discord session resumed"
+                if: code == 2
+                  if: native_gateway_send_heartbeat(gw, gw_state) != 0
+                    set alive: 0
+                  set gw_last: ow_sys_monotonic_ms()
+                if: code == 0-1
+                  set alive: 0
+                if: code == 0-2
+                  # Invalid session: start over with a new IDENTIFY.
+                  set gw_session: ""
+                  set gw_resume: ""
+                  set gw_state[0]: 0-1
+                  set alive: 0
+                call: ow_sys_json_close(doc)
+            set handled: handled + 1
+      if: alive == 0
+        call: native_gateway_close(gw)
+        set gw: native_null()
+        set gw_retry: now + gw_backoff
+        set gw_backoff: later(gw_backoff)
+
+    # First start: record the packs that already exist instead of announcing all of them,
+    # unless ANNOUNCE_EXISTING=true.
+    if: gw_ready == 1
+      if: initialized == 0
+        set existing: 0
+        if: setting("ANNOUNCE_EXISTING", "false") == "true"
+          set existing: 1
+        if: catalog_sync(db, api, token, channel, page, existing) >= 0
+          call: store_set_initialized(db)
+          set initialized: 1
+          print: "First start: existing packs recorded"
+
+    # ── Marketplace: connect once Discord has accepted the bot, then follow events ──
+    if: initialized == 1
+      if: market == native_null()
+        if: now >= market_retry
+          set market: market_open(url, key)
+          if: market == native_null()
+            print: "Marketplace socket refused or unreachable"
+            set market_retry: now + market_backoff
+            set market_backoff: later(market_backoff)
+          else:
+            print: "Connected to the marketplace"
+            set market_backoff: 2000
+            set market_ping: now
+            set market_seen: now
+      else:
+        set step: market_step(db, market, api, token, channel, page)
+        if: step == 2
+          set market_seen: ow_sys_monotonic_ms()
+        if: step == 1
+          if: now - market_seen > 100000
+            print: "The marketplace went silent"
+            set step: 0
+          else:
+            if: now - market_ping >= 30000
+              if: native_gateway_send(market, "ping") != 0
+                set step: 0
+              set market_ping: now
+        if: step == 0
+          call: native_gateway_close(market)
+          set market: native_null()
+          print: "Disconnected from the marketplace"
+          set market_retry: now + 2000
+
+    call: ow_sys_sleep_ms(100)
   return: 0

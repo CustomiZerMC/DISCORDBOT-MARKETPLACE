@@ -15,7 +15,7 @@ Written in [OW](https://github.com/OW-Programing-Language/ow-lang), compiled nat
 - Announced packs are stored in SQLite, so a restart never posts twice. After every (re)connection the bot reads the public catalog once and announces what was published while it was offline.
 - On the very first start it records the packs that already exist without announcing them (set `ANNOUNCE_EXISTING=true` to announce them too).
 - Keep-alive: text `ping` every 30 s; reconnects with backoff (2 s up to 60 s).
-- Discord only lets a bot post once it has identified on the Gateway, so the bot identifies once at start (no intents) with OWCord's native Gateway helpers, then uses REST only.
+- Stays **online** on the Discord Gateway (OWCord native helpers): IDENTIFY with no intents and the status *Watching the CustomiZer Marketplace*, heartbeats at Discord's interval, a reconnect when an ACK is missing, RESUME after a drop and a new IDENTIFY when the session is invalid. Messages are posted over REST. Both sockets share one non-blocking loop.
 
 ## Configuration
 
@@ -39,6 +39,6 @@ docker build -t marketplace-bot .
 docker run -d --env-file .env -v marketplace-bot-data:/data marketplace-bot
 ```
 
-The image build compiles the OW compiler at the pinned commit, installs the pinned dependencies (`owsystem`, `owcord`), runs `tests/announce_test.ow` natively and links the bot against the OW native system runtime (libcurl with WSS, SQLite, json-c). It is hosted on Coolify on the dedicated server.
+The image build compiles the OW compiler at the pinned commit, installs the pinned dependencies (`owsystem`, `owcord`), runs every `tests/*.ow` natively and links the bot against the OW native system runtime (libcurl with WSS, SQLite, json-c). It is hosted on Coolify on the dedicated server.
 
-Layout: `main.ow` (config and reconnect loop), `src/MarketSocket.ow` (bot websocket), `src/Catalog.ow` (catch-up), `src/Announce.ow` (message and Discord REST), `src/DiscordLogin.ow` (one-time Gateway identify), `src/Store.ow` (SQLite).
+Layout: `main.ow` (config and reconnect loop), `src/MarketSocket.ow` (bot websocket), `src/Catalog.ow` (catch-up), `src/Announce.ow` (message and Discord REST), `src/DiscordGateway.ow` (Gateway session), `src/Store.ow` (SQLite).

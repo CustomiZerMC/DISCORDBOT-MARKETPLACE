@@ -17,9 +17,11 @@ RUN java -jar /ow-lang/target/OwIDE.jar deps install
 ENV NATIVE_LIBS="yaml-0.1 libcurl openssl sqlite3 json-c"
 # The C runtime comes from the pinned owsystem dependency, the same commit as the OW sources.
 RUN SYS=.ow/deps/owsystem/native-system \
-    && java -jar /ow-lang/target/OwIDE.jar llvm tests/announce_test.ow /tmp/test.ll \
-    && clang -O1 /tmp/test.ll $SYS/ow_system.c $SYS/ow_system_extra.c $(pkg-config --cflags --libs $NATIVE_LIBS) -o /tmp/announce-test \
-    && /tmp/announce-test \
+    && for t in tests/*.ow; do \
+         java -jar /ow-lang/target/OwIDE.jar llvm "$t" /tmp/test.ll \
+         && clang -O1 /tmp/test.ll $SYS/ow_system.c $SYS/ow_system_extra.c $(pkg-config --cflags --libs $NATIVE_LIBS) -o /tmp/test \
+         && /tmp/test || exit 1; \
+       done \
     && java -jar /ow-lang/target/OwIDE.jar llvm main.ow /tmp/bot.ll \
     && clang -O2 /tmp/bot.ll $SYS/ow_system.c $SYS/ow_system_extra.c $(pkg-config --cflags --libs $NATIVE_LIBS) -o /bot/marketplace-bot
 

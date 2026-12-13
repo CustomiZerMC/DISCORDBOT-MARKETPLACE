@@ -1,0 +1,30 @@
+# Offline checks of the Gateway payloads (no Discord connection).
+import "../src/DiscordGateway.ow"
+
+main:
+  set identify: ow_sys_json_parse(gateway_identify("secret-token"))
+  if: identify == native_null()
+    call: ow_sys_fail("identify is not JSON")
+  if: system_json_int(identify, "op") != 2
+    call: ow_sys_fail("identify op")
+  set d: ow_sys_json_get(identify, "d")
+  if: system_json_string(d, "token") != "secret-token"
+    call: ow_sys_fail("identify token")
+  if: system_json_int(d, "intents") != 0
+    call: ow_sys_fail("no intents are requested")
+  set presence: ow_sys_json_get(d, "presence")
+  if: system_json_string(presence, "status") != "online"
+    call: ow_sys_fail("presence status")
+  set activity: ow_sys_json_at(ow_sys_json_get(presence, "activities"), 0)
+  if: system_json_string(activity, "name") != "the CustomiZer Marketplace"
+    call: ow_sys_fail("activity name")
+  if: system_json_int(activity, "type") != 3
+    call: ow_sys_fail("activity is Watching")
+  call: ow_sys_json_close(identify)
+  set resume: ow_sys_json_parse(native_gateway_resume("t", "abc", 42))
+  if: system_json_int(resume, "op") != 6
+    call: ow_sys_fail("resume op")
+  if: system_json_int(ow_sys_json_get(resume, "d"), "seq") != 42
+    call: ow_sys_fail("resume seq")
+  call: ow_sys_json_close(resume)
+  print: "GATEWAY_TESTS_PASS"
