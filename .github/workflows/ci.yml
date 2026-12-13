@@ -1,0 +1,13 @@
+name: Build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Compiles the bot with the OW LLVM backend and runs the offline tests inside the image build.
+      - run: docker build -t marketplace-bot .

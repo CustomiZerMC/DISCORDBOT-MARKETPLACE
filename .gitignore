@@ -1,0 +1,5 @@
+.ow/
+.env
+data/
+*.ll
+marketplace-bot

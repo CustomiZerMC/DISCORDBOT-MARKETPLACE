@@ -1,0 +1,49 @@
+# Offline checks: message text, price format, Discord payload and the announced-packs store.
+import "../src/Announce.ow"
+
+main:
+  if: announce_price(0) != "FREE"
+    call: ow_sys_fail("free price")
+  if: announce_price(0-2147483647-1) != "FREE"
+    call: ow_sys_fail("missing price")
+  if: announce_price(499) != "€4.99"
+    call: ow_sys_fail("price 4.99")
+  if: announce_price(1005) != "€10.05"
+    call: ow_sys_fail("price 10.05")
+  if: announce_price(300) != "€3.00"
+    call: ow_sys_fail("price 3.00")
+  set link: announce_link("https://oreostudios.fr/czpackmarketplace.html", "wild_animals_pack")
+  if: link != "https://oreostudios.fr/czpackmarketplace.html?pack=wild_animals_pack"
+    call: ow_sys_fail("link")
+  set text: announce_text("el211", "Wild Animals", "FREE", link)
+  if: text != "**el211** posted a new resource **Wild Animals** for FREE! Go check it out at " + link
+    call: ow_sys_fail("text")
+  if: announce_text("?", "X", "€1.00", "L") != "**Someone** posted a new resource **X** for €1.00! Go check it out at L"
+    call: ow_sys_fail("unknown creator")
+  set payload: ow_sys_json_parse(announce_payload("@everyone \"quoted\""))
+  if: payload == native_null()
+    call: ow_sys_fail("payload is not JSON")
+  if: system_json_string(payload, "content") != "@everyone \"quoted\""
+    call: ow_sys_fail("payload content")
+  if: ow_sys_json_size(ow_sys_json_get(ow_sys_json_get(payload, "allowed_mentions"), "parse")) != 0
+    call: ow_sys_fail("mentions must be disabled")
+  call: ow_sys_json_close(payload)
+  set db: store_open(":memory:")
+  if: db == native_null()
+    call: ow_sys_fail("store open")
+  if: store_initialized(db) != 0
+    call: ow_sys_fail("fresh store is not initialized")
+  if: store_has(db, "pets") != 0
+    call: ow_sys_fail("unknown pack")
+  if: store_mark(db, "pets", 0) != 0
+    call: ow_sys_fail("mark")
+  if: store_mark(db, "pets", 1) != 0
+    call: ow_sys_fail("marking twice is harmless")
+  if: store_has(db, "pets") != 1
+    call: ow_sys_fail("marked pack")
+  if: store_set_initialized(db) != 0
+    call: ow_sys_fail("set initialized")
+  if: store_initialized(db) != 1
+    call: ow_sys_fail("initialized")
+  call: ow_sys_sqlite_close(db)
+  print: "MARKETPLACE_BOT_TESTS_PASS"

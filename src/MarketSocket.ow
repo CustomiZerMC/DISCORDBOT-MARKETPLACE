@@ -1,0 +1,68 @@
+# The marketplace bot websocket (wss://api.oreostudios.fr/api/v1/czmarket/bots).
+# Frames go through OWCord's native transport helpers; the key is sent as the X-CZ-Bot-Key header.
+# Site to bot: {"type":"hello"} then {"type":"published","pack":{...}}; "ping" is answered "pong".
+import "@owcord/native/NativeGateway.ow"
+import "Catalog.ow"
+
+# One complete text message from the site.
+fn market_message(db ptr, text string, api string, token string, channel string, page string) -> int:
+  if: text == "pong"
+    return: 0
+  set doc: ow_sys_json_parse(text)
+  if: doc == native_null()
+    return: 0
+  set kind: system_json_string(doc, "type")
+  set posted: 0
+  if: kind == "published"
+    set posted: announce_pack(db, ow_sys_json_get(doc, "pack"), token, channel, page)
+  call: ow_sys_json_close(doc)
+  # After every (re)connection, announce what was published while the bot was offline.
+  if: kind == "hello"
+    set caught: catalog_sync(db, api, token, channel, page, 1)
+    if: caught > 0
+      print: "Caught up on " + announce_number(caught) + " pack(s)"
+  return: posted
+
+# Runs one connection until it drops. 1 = it connected, 0 = the handshake failed.
+fn market_session(db ptr, url string, key string, api string, token string, channel string, page string) -> int:
+  set socket: ow_sys_ws_open_header(url, "X-CZ-Bot-Key: " + key)
+  if: socket == native_null()
+    return: 0
+  print: "Connected to the marketplace"
+  set last_ping: ow_sys_monotonic_ms()
+  set last_seen: ow_sys_monotonic_ms()
+  set message: ""
+  set alive: 1
+  while: alive == 1
+    set status: native_gateway_poll(socket)
+    if: status < 0
+      set alive: 0
+    if: status == 0
+      if: ow_sys_monotonic_ms() - last_seen > 100000
+        print: "The marketplace went silent"
+        set alive: 0
+      else:
+        if: ow_sys_monotonic_ms() - last_ping >= 30000
+          if: native_gateway_send(socket, "ping") != 0
+            set alive: 0
+          set last_ping: ow_sys_monotonic_ms()
+        call: ow_sys_sleep_ms(250)
+    if: status > 0
+      set last_seen: ow_sys_monotonic_ms()
+      set flags: ow_sys_ws_flags(socket)
+      if: native_gateway_flag(flags, 8) == 1
+        set alive: 0
+      else:
+        if: native_gateway_flag(flags, 16) == 0
+          if: native_gateway_flag(flags, 64) == 0
+            set message: message + native_gateway_chunk(socket)
+            if: len(message) > 262144
+              set alive: 0
+            else:
+              if: ow_sys_ws_more(socket) == 0
+                if: native_gateway_flag(flags, 4) == 0
+                  call: market_message(db, message, api, token, channel, page)
+                  set message: ""
+  call: native_gateway_close(socket)
+  print: "Disconnected from the marketplace"
+  return: 1

@@ -1,0 +1,31 @@
+# Discord only lets a bot post over REST once it has identified on the Gateway at least once.
+# This opens the Gateway with OWCord, identifies with no intents, waits for READY and closes.
+import "@owcord/native/NativeGateway.ow"
+
+fn discord_identify(token string) -> int:
+  set socket: native_gateway_open()
+  if: socket == native_null()
+    print: "Discord Gateway could not be reached"
+    return: 0
+  set ok: 0
+  if: native_gateway_interval(native_gateway_message(socket, 10000)) > 0
+    if: native_gateway_send(socket, native_gateway_identify(token, 0)) == 0
+      set start: ow_sys_monotonic_ms()
+      while: ow_sys_monotonic_ms() - start < 15000
+        set message: native_gateway_message(socket, 5000)
+        if: message != ""
+          set doc: ow_sys_json_parse(message)
+          if: doc != native_null()
+            set kind: system_json_string(doc, "t")
+            set op: system_json_int(doc, "op")
+            call: ow_sys_json_close(doc)
+            if: kind == "READY"
+              set ok: 1
+              set start: start - 60000
+            if: op == 9
+              print: "Discord refused the login (invalid session)"
+              set start: start - 60000
+  if: ok == 0
+    print: "Discord login failed: check DISCORD_BOT_TOKEN"
+  call: native_gateway_close(socket)
+  return: ok

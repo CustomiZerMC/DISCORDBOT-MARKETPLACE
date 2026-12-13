@@ -1,0 +1,76 @@
+# Which packs were already announced, in SQLite, so a restart or a reconnect never posts twice.
+import "@owsystem/native-system/Extra.ow"
+
+fn store_exec(db ptr, sql string) -> int:
+  set stmt: ow_sys_sqlite_prepare(db, sql)
+  if: stmt == native_null()
+    return: 0-1
+  set status: ow_sys_sqlite_step(stmt)
+  call: ow_sys_sqlite_finalize(stmt)
+  return: status
+
+fn store_open(path string) -> ptr:
+  set db: ow_sys_sqlite_open(path)
+  if: db == native_null()
+    return: native_null()
+  if: store_exec(db, "CREATE TABLE IF NOT EXISTS announced_packs (pack_id TEXT PRIMARY KEY, announced_at TEXT NOT NULL, posted INTEGER NOT NULL)") != 101
+    call: ow_sys_sqlite_close(db)
+    return: native_null()
+  if: store_exec(db, "CREATE TABLE IF NOT EXISTS bot_state (name TEXT PRIMARY KEY, value TEXT NOT NULL)") != 101
+    call: ow_sys_sqlite_close(db)
+    return: native_null()
+  return: db
+
+# 1 = already announced (or recorded at first start), 0 = new, -1 = storage error.
+fn store_has(db ptr, pack string) -> int:
+  set stmt: ow_sys_sqlite_prepare(db, "SELECT 1 FROM announced_packs WHERE pack_id=?")
+  if: stmt == native_null()
+    return: 0-1
+  if: ow_sys_sqlite_bind_text(stmt, 1, pack) != 0
+    call: ow_sys_sqlite_finalize(stmt)
+    return: 0-1
+  set status: ow_sys_sqlite_step(stmt)
+  call: ow_sys_sqlite_finalize(stmt)
+  if: status == 100
+    return: 1
+  if: status == 101
+    return: 0
+  return: 0-1
+
+# posted: 1 when a message went to Discord, 0 when the pack was only recorded (first start).
+fn store_mark(db ptr, pack string, posted int) -> int:
+  set stmt: ow_sys_sqlite_prepare(db, "INSERT INTO announced_packs(pack_id, announced_at, posted) VALUES(?,?,?) ON CONFLICT(pack_id) DO NOTHING")
+  if: stmt == native_null()
+    return: 0-1
+  set stamp: system_owned_text(ow_sys_utc_timestamp())
+  if: ow_sys_sqlite_bind_text(stmt, 1, pack) != 0
+    call: ow_sys_sqlite_finalize(stmt)
+    return: 0-1
+  if: ow_sys_sqlite_bind_text(stmt, 2, stamp) != 0
+    call: ow_sys_sqlite_finalize(stmt)
+    return: 0-1
+  if: ow_sys_sqlite_bind_int(stmt, 3, posted) != 0
+    call: ow_sys_sqlite_finalize(stmt)
+    return: 0-1
+  set status: ow_sys_sqlite_step(stmt)
+  call: ow_sys_sqlite_finalize(stmt)
+  if: status == 101
+    return: 0
+  return: 0-1
+
+fn store_initialized(db ptr) -> int:
+  set stmt: ow_sys_sqlite_prepare(db, "SELECT value FROM bot_state WHERE name='initialized'")
+  if: stmt == native_null()
+    return: 0-1
+  set status: ow_sys_sqlite_step(stmt)
+  call: ow_sys_sqlite_finalize(stmt)
+  if: status == 100
+    return: 1
+  if: status == 101
+    return: 0
+  return: 0-1
+
+fn store_set_initialized(db ptr) -> int:
+  if: store_exec(db, "INSERT OR REPLACE INTO bot_state(name, value) VALUES('initialized', 'true')") == 101
+    return: 0
+  return: 0-1

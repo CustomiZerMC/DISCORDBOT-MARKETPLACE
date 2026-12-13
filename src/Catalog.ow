@@ -1,0 +1,36 @@
+# One read of the public catalog: at first start (to record what already exists) and after each
+# (re)connection to the marketplace socket (to announce packs published while the bot was away).
+import "@owsystem/native-system/Extra.ow"
+import "Announce.ow"
+
+# announce: 1 posts every pack not seen yet, 0 only records them. Returns posts made, or -1.
+fn catalog_sync(db ptr, api string, token string, channel string, page string, announce int) -> int:
+  set response: ow_sys_http("GET", api + "/api/v1/public/marketplace/packs", "", "")
+  if: response == native_null()
+    return: 0-1
+  set status: ow_sys_http_status(response)
+  set body: system_text(ow_sys_http_body(response))
+  call: ow_sys_http_close(response)
+  if: status != 200
+    print: "The marketplace catalog answered HTTP " + announce_number(status)
+    return: 0-1
+  set doc: ow_sys_json_parse(body)
+  if: doc == native_null()
+    return: 0-1
+  set count: ow_sys_json_size(doc)
+  if: count < 0
+    call: ow_sys_json_close(doc)
+    return: 0-1
+  set posted: 0
+  set i: 0
+  while: i < count
+    set pack: ow_sys_json_at(doc, i)
+    if: announce == 1
+      set posted: posted + announce_pack(db, pack, token, channel, page)
+    else:
+      set id: system_json_string(pack, "id")
+      if: id != ""
+        call: store_mark(db, id, 0)
+    set i: i + 1
+  call: ow_sys_json_close(doc)
+  return: posted

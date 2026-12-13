@@ -1,0 +1,67 @@
+# CustomiZer Marketplace Discord bot, native OW (LLVM) on OWCord.
+# Posts "<creator> posted a new resource <name> for FREE/<price>! Go check it out at <link>"
+# the moment a pack is published, using the marketplace bot websocket.
+import "src/MarketSocket.ow"
+import "src/DiscordLogin.ow"
+
+fn setting(name string, fallback string) -> string:
+  set value: system_text(ow_sys_env(name))
+  if: value == ""
+    return: fallback
+  return: value
+
+fn required(name string) -> string:
+  set value: system_text(ow_sys_env(name))
+  if: value == ""
+    print: "Missing environment variable " + name
+  return: value
+
+main:
+  set token: required("DISCORD_BOT_TOKEN")
+  set channel: required("DISCORD_CHANNEL_ID")
+  set key: required("MARKETPLACE_BOT_KEY")
+  if: token == ""
+    return: 1
+  if: channel == ""
+    return: 1
+  if: key == ""
+    return: 1
+  set url: setting("MARKETPLACE_SOCKET", "wss://api.oreostudios.fr/api/v1/czmarket/bots")
+  set api: setting("MARKETPLACE_API", "https://api.oreostudios.fr")
+  set page: setting("MARKETPLACE_PAGE", "https://oreostudios.fr/czpackmarketplace.html")
+  set data: setting("BOT_DATABASE", "data/marketplace-bot.db")
+  if: ow_sys_net_init() != 0
+    print: "Network init failed"
+    return: 1
+  set db: store_open(data)
+  if: db == native_null()
+    print: "Cannot open the database " + data
+    return: 1
+  if: discord_identify(token) == 0
+    return: 1
+  print: "Logged in to Discord"
+  # First start: record the packs that already exist instead of announcing all of them,
+  # unless ANNOUNCE_EXISTING=true.
+  if: store_initialized(db) == 0
+    set existing: 0
+    if: setting("ANNOUNCE_EXISTING", "false") == "true"
+      set existing: 1
+    set synced: 0-1
+    while: synced < 0
+      set synced: catalog_sync(db, api, token, channel, page, existing)
+      if: synced < 0
+        print: "Marketplace catalog unavailable, retrying in 30 s"
+        call: ow_sys_sleep_ms(30000)
+    call: store_set_initialized(db)
+    print: "First start: existing packs recorded"
+  set backoff: 2000
+  while: 1 == 1
+    if: market_session(db, url, key, api, token, channel, page) == 1
+      set backoff: 2000
+    else:
+      print: "Marketplace socket refused or unreachable"
+      set backoff: backoff * 2
+      if: backoff > 60000
+        set backoff: 60000
+    call: ow_sys_sleep_ms(backoff)
+  return: 0

@@ -1,0 +1,74 @@
+# Builds and posts the Discord announcement through OWCord's native REST transport.
+import "@owcord/native/NativeTransport.ow"
+import "@owsystem/native-system/Extra.ow"
+import "Store.ow"
+
+fn announce_number(value int) -> string:
+  return: system_owned_text(ow_sys_format_int(value))
+
+# priceCents from the catalog: 0 (or missing) is free, otherwise euros with two decimals.
+fn announce_price(cents int) -> string:
+  if: cents <= 0
+    return: "FREE"
+  set euros: cents / 100
+  set rest: cents - euros * 100
+  set decimals: announce_number(rest)
+  if: rest < 10
+    set decimals: "0" + decimals
+  return: "€" + announce_number(euros) + "." + decimals
+
+fn announce_link(page string, pack string) -> string:
+  return: page + "?pack=" + pack
+
+fn announce_text(creator string, name string, price string, link string) -> string:
+  set who: creator
+  if: who == ""
+    set who: "Someone"
+  if: who == "?"
+    set who: "Someone"
+  return: "**" + who + "** posted a new resource **" + name + "** for " + price + "! Go check it out at " + link
+
+# Mentions are disabled so a pack or creator name can never ping @everyone or a role.
+fn announce_payload(text string) -> string:
+  return: "{\"content\":" + system_json_quote(text) + ",\"allowed_mentions\":{\"parse\":[]}}"
+
+# 1 = posted, 0 = not posted (the pack stays unannounced and is retried on the next catch-up).
+fn announce_post(token string, channel string, payload string) -> int:
+  set attempt: 0
+  while: attempt < 3
+    set response: native_rest_request("POST", "channels/" + channel + "/messages", token, payload)
+    if: response == native_null()
+      print: "Discord could not be reached"
+    else:
+      set status: native_rest_status(response)
+      call: native_rest_close(response)
+      if: status >= 200
+        if: status < 300
+          return: 1
+      print: "Discord refused the message: HTTP " + announce_number(status)
+      if: status == 401
+        return: 0
+      if: status == 403
+        return: 0
+      if: status == 404
+        return: 0
+    set attempt: attempt + 1
+    call: ow_sys_sleep_ms(2000 * attempt)
+  return: 0
+
+# pack: one object of the public catalog or of a "published" event.
+fn announce_pack(db ptr, pack ptr, token string, channel string, page string) -> int:
+  set id: system_json_string(pack, "id")
+  if: id == ""
+    return: 0
+  if: store_has(db, id) != 0
+    return: 0
+  set name: system_json_string(pack, "name")
+  if: name == ""
+    set name: id
+  set text: announce_text(system_json_string(pack, "creator"), name, announce_price(system_json_int(pack, "priceCents")), announce_link(page, id))
+  if: announce_post(token, channel, announce_payload(text)) == 0
+    return: 0
+  call: store_mark(db, id, 1)
+  print: "Announced " + id
+  return: 1
