@@ -33,4 +33,5 @@ USER bot
 WORKDIR /app
 ENV BOT_DATABASE=/data/marketplace-bot.db
 VOLUME /data
-CMD ["/app/marketplace-bot"]
+# Line-buffered stdout so each status line reaches the container logs immediately.
+CMD ["stdbuf", "-oL", "-eL", "/app/marketplace-bot"]
