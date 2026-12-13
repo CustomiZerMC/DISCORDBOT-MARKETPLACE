@@ -4,6 +4,8 @@ Announces new packs of the [CustomiZer Marketplace](https://oreostudios.fr/czpac
 
 > **el211** posted a new resource **Wild Animals** for FREE! Go check it out at https://oreostudios.fr/czpackmarketplace.html?pack=wild_animals_pack
 
+followed by an embed with the pack title (linking to the page), description, price, category, creator and its preview image.
+
 Written in [OW](https://github.com/OW-Programing-Language/ow-lang), compiled natively with the LLVM backend (no JVM at run time), on [OWCord](https://github.com/OW-Programing-Language/OWCord)'s native transport.
 
 ## How it works

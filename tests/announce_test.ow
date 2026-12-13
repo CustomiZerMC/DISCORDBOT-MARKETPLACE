@@ -28,6 +28,26 @@ main:
   if: ow_sys_json_size(ow_sys_json_get(ow_sys_json_get(payload, "allowed_mentions"), "parse")) != 0
     call: ow_sys_fail("mentions must be disabled")
   call: ow_sys_json_close(payload)
+  set rich: ow_sys_json_parse(announce_embed_payload("t", "Wild Animals", link, "Eight animals", "Creatures", "FREE", "el211", "https://api.oreostudios.fr/api/v1/public/marketplace/packs/wild_animals_pack/image?v=1"))
+  if: rich == native_null()
+    call: ow_sys_fail("embed payload is not JSON")
+  set embed: ow_sys_json_at(ow_sys_json_get(rich, "embeds"), 0)
+  if: system_json_string(embed, "title") != "Wild Animals"
+    call: ow_sys_fail("embed title")
+  if: system_json_string(ow_sys_json_get(embed, "image"), "url") != "https://api.oreostudios.fr/api/v1/public/marketplace/packs/wild_animals_pack/image?v=1"
+    call: ow_sys_fail("embed image")
+  if: ow_sys_json_size(ow_sys_json_get(embed, "fields")) != 3
+    call: ow_sys_fail("embed fields")
+  if: ow_sys_json_size(ow_sys_json_get(ow_sys_json_get(rich, "allowed_mentions"), "parse")) != 0
+    call: ow_sys_fail("embed mentions must be disabled")
+  call: ow_sys_json_close(rich)
+  set plain: ow_sys_json_parse(announce_embed_payload("t", "X", "L", "", "", "FREE", "Someone", ""))
+  set bare: ow_sys_json_at(ow_sys_json_get(plain, "embeds"), 0)
+  if: ow_sys_json_get(bare, "image") != native_null()
+    call: ow_sys_fail("no image without imageUrl")
+  if: ow_sys_json_size(ow_sys_json_get(bare, "fields")) != 2
+    call: ow_sys_fail("no category field when empty")
+  call: ow_sys_json_close(plain)
   set db: store_open(":memory:")
   if: db == native_null()
     call: ow_sys_fail("store open")

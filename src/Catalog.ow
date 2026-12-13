@@ -26,7 +26,7 @@ fn catalog_sync(db ptr, api string, token string, channel string, page string, a
   while: i < count
     set pack: ow_sys_json_at(doc, i)
     if: announce == 1
-      set posted: posted + announce_pack(db, pack, token, channel, page)
+      set posted: posted + announce_pack(db, pack, token, channel, page, api)
     else:
       set id: system_json_string(pack, "id")
       if: id != ""

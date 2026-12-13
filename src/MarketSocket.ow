@@ -14,7 +14,7 @@ fn market_message(db ptr, text string, api string, token string, channel string,
   set kind: system_json_string(doc, "type")
   set posted: 0
   if: kind == "published"
-    set posted: announce_pack(db, ow_sys_json_get(doc, "pack"), token, channel, page)
+    set posted: announce_pack(db, ow_sys_json_get(doc, "pack"), token, channel, page, api)
   call: ow_sys_json_close(doc)
   # After every (re)connection, announce what was published while the bot was offline.
   if: kind == "hello"

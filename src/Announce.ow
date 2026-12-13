@@ -32,6 +32,21 @@ fn announce_text(creator string, name string, price string, link string) -> stri
 fn announce_payload(text string) -> string:
   return: "{\"content\":" + system_json_quote(text) + ",\"allowed_mentions\":{\"parse\":[]}}"
 
+# The same text, plus an embed: pack title linking to the page, description, category,
+# price, creator and the preview image when the pack has one (image "" = no image).
+fn announce_embed_payload(text string, name string, link string, description string, category string, price string, creator string, image string) -> string:
+  set embed: "{\"title\":" + system_json_quote(name) + ",\"url\":" + system_json_quote(link) + ",\"color\":16750623"
+  if: description != ""
+    set embed: embed + ",\"description\":" + system_json_quote(description)
+  set embed: embed + ",\"fields\":[{\"name\":\"Price\",\"value\":" + system_json_quote(price) + ",\"inline\":true}"
+  if: category != ""
+    set embed: embed + ",{\"name\":\"Category\",\"value\":" + system_json_quote(category) + ",\"inline\":true}"
+  set embed: embed + ",{\"name\":\"Creator\",\"value\":" + system_json_quote(creator) + ",\"inline\":true}]"
+  if: image != ""
+    set embed: embed + ",\"image\":{\"url\":" + system_json_quote(image) + "}"
+  set embed: embed + ",\"footer\":{\"text\":\"CustomiZer Marketplace\"}}"
+  return: "{\"content\":" + system_json_quote(text) + ",\"embeds\":[" + embed + "],\"allowed_mentions\":{\"parse\":[]}}"
+
 # 1 = posted, 0 = not posted (the pack stays unannounced and is retried on the next catch-up).
 fn announce_post(token string, channel string, payload string) -> int:
   set attempt: 0
@@ -57,7 +72,8 @@ fn announce_post(token string, channel string, payload string) -> int:
   return: 0
 
 # pack: one object of the public catalog or of a "published" event.
-fn announce_pack(db ptr, pack ptr, token string, channel string, page string) -> int:
+# api: the marketplace API origin, which serves the pack images (imageUrl is a path on it).
+fn announce_pack(db ptr, pack ptr, token string, channel string, page string, api string) -> int:
   set id: system_json_string(pack, "id")
   if: id == ""
     return: 0
@@ -66,8 +82,19 @@ fn announce_pack(db ptr, pack ptr, token string, channel string, page string) ->
   set name: system_json_string(pack, "name")
   if: name == ""
     set name: id
-  set text: announce_text(system_json_string(pack, "creator"), name, announce_price(system_json_int(pack, "priceCents")), announce_link(page, id))
-  if: announce_post(token, channel, announce_payload(text)) == 0
+  set creator: system_json_string(pack, "creator")
+  if: creator == ""
+    set creator: "Someone"
+  if: creator == "?"
+    set creator: "Someone"
+  set price: announce_price(system_json_int(pack, "priceCents"))
+  set link: announce_link(page, id)
+  set image: system_json_string(pack, "imageUrl")
+  if: image != ""
+    set image: api + image
+  set text: announce_text(creator, name, price, link)
+  set payload: announce_embed_payload(text, name, link, system_json_string(pack, "description"), system_json_string(pack, "category"), price, creator, image)
+  if: announce_post(token, channel, payload) == 0
     return: 0
   call: store_mark(db, id, 1)
   print: "Announced " + id
